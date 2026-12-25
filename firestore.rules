@@ -1,0 +1,40 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // 1. User Profiles: sirf owner read/write kar sakta hai
+    match /users/{userId} {
+      allow read, write: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // 2. Personal Scan History: sirf jisne scan kiya wahi access kare
+    match /scans/{scanId} {
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid;
+
+      allow read, update, delete: if isSignedIn()
+        && resource.data.uid == request.auth.uid;
+    }
+
+    // 3. Community Threat Radar: sab logged-in users read & report kar sakte hain
+    match /threat_radar/{alertId} {
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasAll([
+          'category', 'summary', 'risk_score', 'report_count', 'created_at'
+        ]);
+
+      // Upvote ("I received this too") ke liye sirf report_count update allow hai
+      allow update: if isSignedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['report_count']);
+
+      allow delete: if false;
+    }
+  }
+}

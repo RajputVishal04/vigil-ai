@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Expo / Mobile
+.expo/
+android/
+ios/
+dist/
+web-build/
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Python / Backend
+backend/venv/
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.py[cod]
+
+# Vector Store
+chroma_store/
