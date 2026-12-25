@@ -20,6 +20,7 @@ venv/
 __pycache__/
 *.pyc
 *.py[cod]
+.pytest_cache/
 
 # Vector Store
 chroma_store/

@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
 
     groq_api_key: str = ""
+    GROQ_TEXT_MODEL: str = "openai/gpt-oss-120b"
+    GROQ_VISION_MODEL: str = "qwen/qwen3.8-27b"
     virustotal_api_key: str = ""
     firebase_project_id: str = ""
     allowed_origins: Annotated[list[str], NoDecode] = [
