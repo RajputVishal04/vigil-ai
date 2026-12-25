@@ -5,3 +5,4 @@ httpx
 python-multipart
 python-whois
 groq
+pytest
