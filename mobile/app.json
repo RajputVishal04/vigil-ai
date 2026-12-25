@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "VigilAI",
+    "slug": "vigil-ai",
+    "scheme": "vigilai",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.vigilai.app"
+    },
+    "android": {
+      "package": "com.vigilai.app"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
