@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "VigilAI",
-    "slug": "vigil-ai",
+    "slug": "vigilai",
     "scheme": "vigilai",
     "version": "0.1.0",
     "orientation": "portrait",
@@ -12,7 +12,10 @@
       "bundleIdentifier": "com.vigilai.app"
     },
     "android": {
-      "package": "com.vigilai.app"
+      "package": "com.vigilai.app",
+      "permissions": [
+        "CAMERA"
+      ]
     },
     "web": {
       "bundler": "metro",

@@ -372,7 +372,7 @@ export default function QrShieldScreen() {
             <View style={styles.loadingRow}>
               <ActivityIndicator size="small" color={COLORS.accent} />
               <Text style={styles.loadingText}>
-                Tracing redirects, domain age, and UPI metadata...
+                Tracing redirects, domain age, and UPI metadata (server wake-up may take ~30s)...
               </Text>
             </View>
           )}
@@ -637,8 +637,10 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   loadingText: {
+    flex: 1,
     color: COLORS.textSecondary,
     fontSize: 13,
+    lineHeight: 18,
   },
   errorBanner: {
     flexDirection: 'row',

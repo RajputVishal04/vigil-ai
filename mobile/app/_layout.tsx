@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { COLORS } from '../constants/theme';
 import { AuthProvider, useAuth } from '../context/AuthContext';
+import { warmUpBackend } from '../services/api';
 
 function RootNavigator() {
   const { user, loading } = useAuth();
@@ -50,6 +51,10 @@ function RootNavigator() {
 }
 
 export default function RootLayout() {
+  useEffect(() => {
+    void warmUpBackend();
+  }, []);
+
   return (
     <SafeAreaProvider>
       <AuthProvider>

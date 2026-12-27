@@ -6,6 +6,8 @@ export const API_BASE_URL = (
   process.env.EXPO_PUBLIC_API_URL || 'http://127.0.0.1:8000'
 ).replace(/\/+$/, '');
 
+export const REQUEST_TIMEOUT_MS = 60_000;
+
 export type Verdict = RiskVerdict;
 
 export interface URLTelemetry {
@@ -68,18 +70,54 @@ async function parseErrorMessage(response: Response): Promise<string> {
   } catch {
     // Fall back to status text below
   }
+  if (response.status === 429) {
+    return 'Rate limit exceeded. Please wait a minute before scanning again.';
+  }
   return `Request failed with status ${response.status}`;
+}
+
+/**
+ * Silent, non-blocking warm-up ping on app startup to wake sleeping Render free-tier backends.
+ */
+export async function warmUpBackend(): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  try {
+    await fetch(`${API_BASE_URL}/api/v1/health`, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+  } catch {
+    // Intentionally silent: warm-up must never disrupt app boot
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function requestJson<T>(path: string, init: RequestInit): Promise<T> {
   const endpoint = `${API_BASE_URL}${path}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   let response: Response;
 
   try {
-    response = await fetch(endpoint, init);
+    response = await fetch(endpoint, {
+      ...init,
+      signal: controller.signal,
+    });
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error(
+        'The VigilAI server is waking up and timed out after 60 seconds. Please try again in a moment.'
+      );
+    }
     const reason = error instanceof Error ? error.message : 'Network request failed';
-    throw new Error(`Unable to reach VigilAI backend (${API_BASE_URL}): ${reason}`);
+    throw new Error(
+      `Unable to reach VigilAI backend (${API_BASE_URL}). If the server is waking up from sleep, please wait a few seconds and try again. (${reason})`
+    );
+  } finally {
+    clearTimeout(timer);
   }
 
   if (!response.ok) {

@@ -340,6 +340,15 @@ export default function ScamShieldScreen() {
             </View>
           )}
 
+          {loading && (
+            <View style={styles.loadingRow}>
+              <ActivityIndicator size="small" color={COLORS.accent} />
+              <Text style={styles.loadingText}>
+                Analyzing content (first request may take ~30s while server wakes up)...
+              </Text>
+            </View>
+          )}
+
           {errorMessage && (
             <View style={styles.errorBanner}>
               <Ionicons name="alert-circle" size={17} color={COLORS.highRisk} />
@@ -583,6 +592,17 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     fontSize: 14,
     fontWeight: '700',
+  },
+  loadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  loadingText: {
+    flex: 1,
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
   },
   errorBanner: {
     flexDirection: 'row',
