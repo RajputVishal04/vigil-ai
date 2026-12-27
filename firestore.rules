@@ -7,12 +7,12 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // 1. User Profiles: sirf owner read/write kar sakta hai
+    // 1. User Profiles (`users/{userId}`): only owner can read/write
     match /users/{userId} {
       allow read, write: if isSignedIn() && request.auth.uid == userId;
     }
 
-    // 2. Personal Scan History: sirf jisne scan kiya wahi access kare
+    // 2. Personal Scan History (`scans/{scanId}`): owner via `uid` field
     match /scans/{scanId} {
       allow create: if isSignedIn()
         && request.resource.data.uid == request.auth.uid;
@@ -21,20 +21,71 @@ service cloud.firestore {
         && resource.data.uid == request.auth.uid;
     }
 
-    // 3. Community Threat Radar: sab logged-in users read & report kar sakte hain
+    // 3. Community Threat Radar (`threat_radar/{alertId}`)
     match /threat_radar/{alertId} {
+      function previousVoters() {
+        return ('upvotedBy' in resource.data && resource.data.upvotedBy is list)
+          ? resource.data.upvotedBy
+          : [];
+      }
+
+      function isValidVoteChange(prev, next, uid) {
+        return next is list
+          && (
+            (!(uid in prev)
+              && request.resource.data.report_count == resource.data.report_count + 1
+              && next.hasAll(prev)
+              && next.hasAll([uid])
+              && next.size() == prev.size() + 1)
+            ||
+            ((uid in prev)
+              && resource.data.report_count > 0
+              && request.resource.data.report_count == resource.data.report_count - 1
+              && !(uid in next)
+              && prev.hasAll(next)
+              && next.size() == prev.size() - 1)
+          );
+      }
+
       allow read: if isSignedIn();
 
       allow create: if isSignedIn()
         && request.resource.data.keys().hasAll([
           'category', 'summary', 'risk_score', 'report_count', 'created_at'
-        ]);
+        ])
+        && request.resource.data.keys().hasOnly([
+          'category', 'summary', 'risk_score', 'red_flags', 'report_count', 'upvotedBy', 'created_at'
+        ])
+        && request.resource.data.category is string
+        && request.resource.data.category.size() > 0
+        && request.resource.data.category.size() <= 60
+        && request.resource.data.summary is string
+        && request.resource.data.summary.size() > 0
+        && request.resource.data.summary.size() <= 500
+        && request.resource.data.risk_score is number
+        && request.resource.data.risk_score >= 0
+        && request.resource.data.risk_score <= 100
+        && request.resource.data.report_count is int
+        && request.resource.data.report_count >= 0
+        && request.resource.data.report_count <= 1
+        && (!('red_flags' in request.resource.data) || request.resource.data.red_flags is list)
+        && (!('upvotedBy' in request.resource.data)
+          || (request.resource.data.upvotedBy is list
+            && request.resource.data.upvotedBy.size() == 0));
 
-      // Upvote ("I received this too") ke liye sirf report_count update allow hai
+      // Restrict updates strictly to atomic 1-user-1-upvote toggles on `report_count` + `upvotedBy`
       allow update: if isSignedIn()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['report_count']);
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'report_count', 'upvotedBy'
+        ])
+        && isValidVoteChange(previousVoters(), request.resource.data.upvotedBy, request.auth.uid);
 
       allow delete: if false;
+    }
+
+    // Default deny for all other paths
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "VigilAI",
-    "slug": "vigil-ai",
+    "slug": "vigilai",
     "scheme": "vigilai",
     "version": "0.1.0",
     "orientation": "portrait",
@@ -12,7 +12,10 @@
       "bundleIdentifier": "com.vigilai.app"
     },
     "android": {
-      "package": "com.vigilai.app"
+      "package": "com.vigilai.app",
+      "permissions": [
+        "CAMERA"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -20,7 +23,19 @@
     },
     "plugins": [
       "expo-router",
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow VigilAI to scan QR codes safely."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow VigilAI to analyze screenshots for scam indicators."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

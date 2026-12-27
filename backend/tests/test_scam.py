@@ -2,13 +2,14 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings, settings
 from app.main import app
 from app.schemas.common import URLTelemetry
-from app.services import vision_service
+from app.services import url_intel_service, vision_service
 
 client = TestClient(app)
 
@@ -196,3 +197,210 @@ def test_default_groq_models(monkeypatch: pytest.MonkeyPatch):
     default_settings = Settings(_env_file=None)
     assert default_settings.GROQ_TEXT_MODEL == "openai/gpt-oss-120b"
     assert default_settings.GROQ_VISION_MODEL == "qwen/qwen3.8-27b"
+
+
+def test_scam_forwarded_onedrive_and_google_sheets_safe(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(settings, "groq_api_key", "test-groq-key")
+    monkeypatch.setattr(settings, "virustotal_api_key", "")
+
+    wrapped_text = (
+        "Hey team, forwarded Q4 budget sheet and deck:\n"
+        "https://docs.google.com/spreadsheets/d/\n"
+        "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit\n"
+        "Backup OneDrive: https://1drv.ms/x/s!Ag8xK92"
+    )
+    ai_json = {
+        "extracted_text": wrapped_text,
+        "scam_category": "Safe",
+        "red_flags": [],
+        # Intentionally include a truncated fragment alongside the wrapped text to test filtering + rejoining
+        "extracted_urls": ["https://docs.google."],
+        "extracted_upi_ids": [],
+        "risk_score": 12,
+        "action_advice": "Shared productivity links look normal. Confirm with the sender if unexpected.",
+    }
+    fake_client, _ = _mock_groq_client(ai_json)
+    monkeypatch.setattr(vision_service, "get_groq_client", lambda: fake_client)
+
+    class _CloudHttpClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def get(self, url: str, **kwargs):
+            if "1drv.ms" in url:
+                history = [
+                    httpx.Response(status_code=302, request=httpx.Request("GET", url))
+                    for _ in range(4)
+                ]
+                return httpx.Response(
+                    status_code=200,
+                    request=httpx.Request("GET", "https://onedrive.live.com/view.aspx?id=42"),
+                    history=history,
+                )
+            return httpx.Response(
+                status_code=401,
+                request=httpx.Request("GET", url),
+            )
+
+    monkeypatch.setattr(url_intel_service.httpx, "AsyncClient", _CloudHttpClient)
+    monkeypatch.setattr(vision_service, "inspect_url", url_intel_service.inspect_url)
+
+    response = client.post(
+        "/api/v1/scam/analyze-text",
+        json={"text": wrapped_text, "channel": "whatsapp"},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["verdict"] == "Safe"
+    assert data["risk_score"] < 35
+    assert "https://docs.google." not in data["extracted_urls"]
+    assert (
+        "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit"
+        in data["extracted_urls"]
+    )
+    assert "https://1drv.ms/x/s!Ag8xK92" in data["extracted_urls"]
+    assert all(report["domain"] in ("docs.google.com", "onedrive.live.com") for report in data["url_reports"])
+
+
+def test_scam_benign_outgoing_bank_balance_screenshot(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(settings, "groq_api_key", "test-groq-key")
+    ai_json = {
+        "extracted_text": "Sent you my bank balance PDF and error screenshot, please check",
+        "scam_category": "Safe",
+        "red_flags": [],
+        "extracted_urls": [],
+        "extracted_upi_ids": [],
+        "risk_score": 18,
+        "action_advice": "Unverified context — confirm with sender if unexpected.",
+    }
+    fake_client, captured = _mock_groq_client(ai_json)
+    monkeypatch.setattr(vision_service, "get_groq_client", lambda: fake_client)
+
+    png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRfake-png"
+    response = client.post(
+        "/api/v1/scam/analyze-image",
+        files={"file": ("chat.png", png_bytes, "image/png")},
+        data={"channel": "whatsapp"},
+    )
+    assert response.status_code == 200
+    system_msg = captured["messages"][0]["content"]
+    assert "right-side green/tinted outgoing bubbles" in system_msg
+    assert "Rejoin wrapped URLs" in system_msg
+
+    data = response.json()
+    assert data["verdict"] in ("Safe", "Suspicious")
+    assert data["risk_score"] <= 55
+
+
+def test_scam_minor_url_warning_cannot_override_safe_ai_into_high_risk(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(settings, "groq_api_key", "test-groq-key")
+    ai_json = {
+        "extracted_text": "Read my new portfolio blog at http://myportfolio.example/post",
+        "scam_category": "Safe",
+        "red_flags": [],
+        "extracted_urls": ["http://myportfolio.example/post"],
+        "extracted_upi_ids": [],
+        "risk_score": 10,
+        "action_advice": "No scam indicators detected.",
+    }
+    fake_client, _ = _mock_groq_client(ai_json)
+    monkeypatch.setattr(vision_service, "get_groq_client", lambda: fake_client)
+
+    mild_telemetry = URLTelemetry(
+        original_url="http://myportfolio.example/post",
+        final_url="http://myportfolio.example/post",
+        redirect_count=0,
+        is_https=False,
+        domain="myportfolio.example",
+        domain_age_days=20,
+        virustotal_malicious=None,
+        risk_flags=[
+            "Insecure HTTP connection (no HTTPS)",
+            "Newly registered domain (20 days old)",
+        ],
+    )
+    monkeypatch.setattr(vision_service, "inspect_url", AsyncMock(return_value=mild_telemetry))
+
+    response = client.post(
+        "/api/v1/scam/analyze-text",
+        json={"text": "Read my new portfolio blog at http://myportfolio.example/post"},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["verdict"] != "High Risk"
+    assert data["risk_score"] <= 55
+
+
+@pytest.mark.parametrize(
+    ("text", "url", "final_url", "category", "ai_score", "vt_hits"),
+    [
+        (
+            "IndiaPost parcel held at customs. Update address urgently at https://bit.ly/indiapost-kyc",
+            "https://bit.ly/indiapost-kyc",
+            "http://indiapost-kyc.xyz/pay",
+            "Delivery Scam",
+            86,
+            3,
+        ),
+        (
+            "Congratulations! You won an Amazon voucher. Claim now at https://amazon-win-today.in/claim",
+            "https://amazon-win-today.in/claim",
+            "https://amazon-win-today.in/claim",
+            "Phishing",
+            88,
+            1,
+        ),
+    ],
+)
+def test_scam_real_phishing_still_high_risk(
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    url: str,
+    final_url: str,
+    category: str,
+    ai_score: int,
+    vt_hits: int,
+):
+    monkeypatch.setattr(settings, "groq_api_key", "test-groq-key")
+    ai_json = {
+        "extracted_text": text,
+        "scam_category": category,
+        "red_flags": ["Impersonation and urgent call-to-action", "Suspicious phishing domain"],
+        "extracted_urls": [url],
+        "extracted_upi_ids": [],
+        "risk_score": ai_score,
+        "action_advice": "Do not click the link or pay.",
+    }
+    fake_client, _ = _mock_groq_client(ai_json)
+    monkeypatch.setattr(vision_service, "get_groq_client", lambda: fake_client)
+
+    phishing_telemetry = URLTelemetry(
+        original_url=url,
+        final_url=final_url,
+        redirect_count=2,
+        is_https=final_url.startswith("https://"),
+        domain=final_url.split("/")[2],
+        domain_age_days=3,
+        virustotal_malicious=vt_hits,
+        risk_flags=[
+            "Newly registered domain (3 days old)",
+            f"Flagged malicious by {vt_hits} VirusTotal engines",
+        ],
+    )
+    monkeypatch.setattr(vision_service, "inspect_url", AsyncMock(return_value=phishing_telemetry))
+
+    response = client.post("/api/v1/scam/analyze-text", json={"text": text})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["verdict"] == "High Risk"
+    assert data["risk_score"] >= 70
+    assert "1930" in data["action_advice"]
+    assert "cybercrime.gov.in" in data["action_advice"]
