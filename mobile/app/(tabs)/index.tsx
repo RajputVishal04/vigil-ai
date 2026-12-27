@@ -17,10 +17,9 @@ import {
   subscribeThreatRadar,
   upvoteThreatAlert,
 } from '../../services/firestore';
-import { storage } from '../../services/storage';
 
 const CATEGORY_FILTERS = ['All', 'UPI Fraud', 'Delivery Scam', 'Job Offer', 'Phishing'] as const;
-const UPVOTED_STORAGE_KEY = 'vigilai_upvoted_alerts';
+type SortMode = 'latest' | 'trending';
 
 function formatRelativeTime(date: Date | null): string {
   if (!date) return 'Just now';
@@ -33,28 +32,19 @@ function formatRelativeTime(date: Date | null): string {
   return `${Math.floor(diffHr / 24)}d ago`;
 }
 
+function alertTimestampMs(alert: ThreatRadarAlert): number {
+  return alert.created_at ? alert.created_at.getTime() : Date.now();
+}
+
 export default function ThreatRadarScreen() {
   const { user } = useAuth();
 
   const [alerts, setAlerts] = useState<ThreatRadarAlert[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [sortMode, setSortMode] = useState<SortMode>('latest');
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [upvotedIds, setUpvotedIds] = useState<Record<string, boolean>>({});
   const [upvotingId, setUpvotingId] = useState<string | null>(null);
-
-  useEffect(() => {
-    void storage
-      .getItem(UPVOTED_STORAGE_KEY)
-      .then((raw) => {
-        if (!raw) return;
-        const parsed = JSON.parse(raw) as unknown;
-        if (parsed && typeof parsed === 'object') {
-          setUpvotedIds(parsed as Record<string, boolean>);
-        }
-      })
-      .catch(() => undefined);
-  }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -75,26 +65,34 @@ export default function ThreatRadarScreen() {
     return unsubscribe;
   }, [user]);
 
-  const filteredAlerts = useMemo(() => {
-    if (selectedCategory === 'All') {
-      return alerts;
-    }
-    const target = selectedCategory.toLowerCase();
-    return alerts.filter((alert) => alert.category.toLowerCase() === target);
-  }, [alerts, selectedCategory]);
+  const displayedAlerts = useMemo(() => {
+    const filtered =
+      selectedCategory === 'All'
+        ? [...alerts]
+        : alerts.filter(
+            (alert) => alert.category.toLowerCase() === selectedCategory.toLowerCase()
+          );
+
+    filtered.sort((a, b) => {
+      if (sortMode === 'trending') {
+        const countDiff = b.report_count - a.report_count;
+        if (countDiff !== 0) return countDiff;
+      }
+      return alertTimestampMs(b) - alertTimestampMs(a);
+    });
+
+    return filtered;
+  }, [alerts, selectedCategory, sortMode]);
 
   const handleUpvote = async (alertId: string) => {
-    if (upvotedIds[alertId] || upvotingId === alertId) return;
+    if (!user || upvotingId === alertId) return;
 
     setUpvotingId(alertId);
     setErrorMessage(null);
     try {
-      await upvoteThreatAlert(alertId);
-      const next = { ...upvotedIds, [alertId]: true };
-      setUpvotedIds(next);
-      await storage.setItem(UPVOTED_STORAGE_KEY, JSON.stringify(next)).catch(() => undefined);
+      await upvoteThreatAlert(alertId, user.uid);
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Unable to upvote alert.');
+      setErrorMessage(error instanceof Error ? error.message : 'Unable to update vote.');
     } finally {
       setUpvotingId(null);
     }
@@ -136,6 +134,45 @@ export default function ThreatRadarScreen() {
               );
             })}
           </ScrollView>
+
+          <View style={styles.sortRow}>
+            <Text style={styles.sortLabel}>Sort by</Text>
+            <View style={styles.sortToggle}>
+              <Pressable
+                style={[styles.sortOption, sortMode === 'latest' && styles.sortOptionActive]}
+                onPress={() => setSortMode('latest')}
+              >
+                <Ionicons
+                  name="time-outline"
+                  size={13}
+                  color={sortMode === 'latest' ? COLORS.textPrimary : COLORS.textMuted}
+                />
+                <Text
+                  style={[styles.sortOptionText, sortMode === 'latest' && styles.sortOptionTextActive]}
+                >
+                  Latest
+                </Text>
+              </Pressable>
+              <Pressable
+                style={[styles.sortOption, sortMode === 'trending' && styles.sortOptionActive]}
+                onPress={() => setSortMode('trending')}
+              >
+                <Ionicons
+                  name="flame-outline"
+                  size={13}
+                  color={sortMode === 'trending' ? COLORS.textPrimary : COLORS.textMuted}
+                />
+                <Text
+                  style={[
+                    styles.sortOptionText,
+                    sortMode === 'trending' && styles.sortOptionTextActive,
+                  ]}
+                >
+                  Trending
+                </Text>
+              </Pressable>
+            </View>
+          </View>
         </View>
 
         {errorMessage && (
@@ -152,7 +189,7 @@ export default function ThreatRadarScreen() {
           </View>
         ) : (
           <FlatList
-            data={filteredAlerts}
+            data={displayedAlerts}
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.listContent}
             ListEmptyComponent={
@@ -169,7 +206,7 @@ export default function ThreatRadarScreen() {
             renderItem={({ item }) => {
               const verdict = scoreToVerdict(item.risk_score);
               const verdictStyle = getVerdictStyle(verdict);
-              const alreadyUpvoted = Boolean(upvotedIds[item.id]);
+              const alreadyUpvoted = Boolean(user && (item.upvotedBy ?? []).includes(user.uid));
               const isBusy = upvotingId === item.id;
 
               return (
@@ -211,12 +248,12 @@ export default function ThreatRadarScreen() {
                       style={({ pressed }) => [
                         styles.upvoteButton,
                         alreadyUpvoted && styles.upvoteButtonActive,
-                        pressed && !alreadyUpvoted && !isBusy && styles.pressed,
+                        pressed && !isBusy && styles.pressed,
                       ]}
                       onPress={() => {
                         void handleUpvote(item.id);
                       }}
-                      disabled={alreadyUpvoted || isBusy}
+                      disabled={isBusy}
                     >
                       {isBusy ? (
                         <ActivityIndicator size="small" color={COLORS.textPrimary} />
@@ -230,7 +267,7 @@ export default function ThreatRadarScreen() {
                           <Text
                             style={[
                               styles.upvoteText,
-                              alreadyUpvoted && { color: COLORS.safe },
+                              alreadyUpvoted && styles.upvoteTextActive,
                             ]}
                           >
                             {alreadyUpvoted ? 'Received Too' : 'I received this too'} (
@@ -270,7 +307,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     padding: 16,
-    gap: 14,
+    gap: 12,
   },
   heroHeader: {
     flexDirection: 'row',
@@ -322,6 +359,47 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   filterTextActive: {
+    color: COLORS.textPrimary,
+  },
+  sortRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  sortLabel: {
+    color: COLORS.textMuted,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  sortToggle: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.inputBg,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 3,
+    gap: 4,
+  },
+  sortOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 7,
+  },
+  sortOptionActive: {
+    backgroundColor: COLORS.accentGlow,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+  },
+  sortOptionText: {
+    color: COLORS.textMuted,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  sortOptionTextActive: {
     color: COLORS.textPrimary,
   },
   errorBanner: {
@@ -465,6 +543,9 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     fontSize: 12,
     fontWeight: '700',
+  },
+  upvoteTextActive: {
+    color: COLORS.safe,
   },
   pressed: {
     opacity: 0.85,
