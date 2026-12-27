@@ -20,7 +20,19 @@
     },
     "plugins": [
       "expo-router",
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow VigilAI to scan QR codes safely."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow VigilAI to analyze screenshots for scam indicators."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

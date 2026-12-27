@@ -4,12 +4,15 @@ from pydantic import BaseModel, Field
 
 Verdict = Literal["Safe", "Suspicious", "High Risk"]
 
+SUSPICIOUS_THRESHOLD = 35
+HIGH_RISK_THRESHOLD = 70
+
 
 def score_to_verdict(score: int) -> Verdict:
     """Map a 0-100 risk score to a normalized severity verdict."""
-    if score >= 70:
+    if score >= HIGH_RISK_THRESHOLD:
         return "High Risk"
-    if score >= 35:
+    if score >= SUSPICIOUS_THRESHOLD:
         return "Suspicious"
     return "Safe"
 
