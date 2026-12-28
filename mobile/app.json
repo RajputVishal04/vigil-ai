@@ -14,7 +14,8 @@
     "android": {
       "package": "com.vigilai.app",
       "permissions": [
-        "CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "web": {
@@ -35,10 +36,18 @@
         {
           "photosPermission": "Allow VigilAI to analyze screenshots for scam indicators."
         }
-      ]
+      ],
+      "expo-font"
     ],
     "experiments": {
       "typedRoutes": true
-    }
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "205560df-016c-44c1-b0b0-92a7a5ee5b3d"
+      }
+    },
+    "owner": "rvishal04"
   }
 }
